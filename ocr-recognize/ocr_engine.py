@@ -146,6 +146,23 @@ def _extract_text_chunks(data: dict) -> list[str]:
     return ordered
 
 
+# 「区号」「市话」含有地址关键词「区」「号」「市」。
+# 这种电话标签行不能占住地址，否则排在后面的街道会被丢掉。
+_PHONE_AREA_LABEL_RE = re.compile(r"区号|市话")
+_REAL_ADDRESS_SIGNAL_RE = re.compile(
+    r"地址|路|街|巷|弄|大道|街道|省|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_phone_area_label_line(chunk: str) -> bool:
+    """区号/市话行不是地址。同一行里如果还有街道或「地址」，仍然保留。"""
+    if not _PHONE_AREA_LABEL_RE.search(chunk):
+        return False
+    remaining = _PHONE_AREA_LABEL_RE.sub("", chunk)
+    return _REAL_ADDRESS_SIGNAL_RE.search(remaining) is None
+
+
 def _map_business_card_fields(chunks: list[str]) -> dict:
     text = "\n".join(chunks)
 
@@ -173,7 +190,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_phone_area_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
