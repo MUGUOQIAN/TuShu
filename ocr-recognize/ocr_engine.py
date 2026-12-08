@@ -146,6 +146,27 @@ def _extract_text_chunks(data: dict) -> list[str]:
     return ordered
 
 
+# 「邮箱地址」「网站地址」「Email Address」含有地址关键词「地址」或 Address。
+# 这种联系方式标签不能占住地址，否则排在后面的街道会被丢掉。
+_NON_POSTAL_ADDRESS_LABEL_RE = re.compile(
+    r"邮箱地址|网站地址|网址地址|网页地址|主页地址|"
+    r"(?:e[-－—–]?mail|gmail|web(?:site)?|home\s*page)\s*地址|"
+    r"(?:e[-－—–]?mail|gmail|web(?:site)?|home\s*page)\s*address",
+    re.IGNORECASE,
+)
+# 去掉标签后若仍有街道或门牌，说明同一行里还有真地址，必须保留。
+# 不用「市/区/省/Address」：网址行里的「（上海市）」或域名 address.com 不是街道。
+_POSTAL_STREET_SIGNAL_RE = re.compile(r"路|街|巷|弄|大道|街道|\d+号")
+
+
+def _is_non_postal_address_label_line(chunk: str) -> bool:
+    """邮箱/网站标签不是通信地址。同一行里如果还有街道或门牌，仍然保留。"""
+    if not _NON_POSTAL_ADDRESS_LABEL_RE.search(chunk):
+        return False
+    remaining = _NON_POSTAL_ADDRESS_LABEL_RE.sub("", chunk)
+    return _POSTAL_STREET_SIGNAL_RE.search(remaining) is None
+
+
 def _map_business_card_fields(chunks: list[str]) -> dict:
     text = "\n".join(chunks)
 
@@ -173,7 +194,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_non_postal_address_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
