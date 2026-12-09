@@ -146,6 +146,25 @@ def _extract_text_chunks(data: dict) -> list[str]:
     return ordered
 
 
+# 「短号」「客服号」「服务号」「订阅号」「群号」含有地址关键词「号」。
+# 这种联系方式行不能占住地址，否则排在后面的街道会被丢掉。
+_NON_POSTAL_NUMBER_LABEL_RE = re.compile(r"短号|客服号|服务号|订阅号|群号")
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「江苏省短号科技有限公司」「短号大厦有限公司」仍应让出地址。
+_REAL_ADDRESS_SIGNAL_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_non_postal_number_label_line(chunk: str) -> bool:
+    """短号/客服号/服务号/订阅号/群号不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _NON_POSTAL_NUMBER_LABEL_RE.search(chunk):
+        return False
+    remaining = _NON_POSTAL_NUMBER_LABEL_RE.sub("", chunk)
+    return _REAL_ADDRESS_SIGNAL_RE.search(remaining) is None
+
+
 def _map_business_card_fields(chunks: list[str]) -> dict:
     text = "\n".join(chunks)
 
@@ -173,7 +192,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_non_postal_number_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
