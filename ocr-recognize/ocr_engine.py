@@ -146,6 +146,27 @@ def _extract_text_chunks(data: dict) -> list[str]:
     return ordered
 
 
+# 「联行号」「大额行号」「超网行号」「支付行号」「开户行行号」含有地址关键词「号」。
+# 对公账户的支付行号不是街道，不能占住地址，否则排在后面的街道会被丢掉。
+_BANK_ROUTING_LABEL_RE = re.compile(
+    r"超级网银行号|开户行行号|支付系统行号|大额行号|超网行号|支付行号|网上银行号|联行号"
+)
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「联行号科技有限公司」「支付行号大厦有限公司」仍应让出地址。
+_BANK_ROUTING_REAL_ADDRESS_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_bank_routing_label_line(chunk: str) -> bool:
+    """联行号等支付行号不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _BANK_ROUTING_LABEL_RE.search(chunk):
+        return False
+    remaining = _BANK_ROUTING_LABEL_RE.sub("", chunk)
+    return _BANK_ROUTING_REAL_ADDRESS_RE.search(remaining) is None
+
+
 def _map_business_card_fields(chunks: list[str]) -> dict:
     text = "\n".join(chunks)
 
@@ -173,7 +194,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_bank_routing_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
