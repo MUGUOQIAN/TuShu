@@ -115,6 +115,28 @@ def _parse_json_from_response(content: str) -> dict:
     return json.loads(json_str)
 
 
+# 「企微号」「钉钉号」「小红书号」「旺旺号」「头条号」「B站号」含有地址关键词「号」。
+# 「企业微信号」同样包含「号」。这些是社交或办公账号，不是街道。
+# 名片上账号行若先被写成地址，排在后面的街道会被丢掉。
+_SOCIAL_ACCOUNT_LABEL_RE = re.compile(
+    r"企业微信号|企微号|小红书号|旺旺号|钉钉号|头条号|[Bb]站号"
+)
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「企微号科技有限公司」「钉钉号大厦有限公司」仍应让出地址。
+_SOCIAL_ACCOUNT_REAL_ADDRESS_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_social_account_label_line(chunk: str) -> bool:
+    """社交或办公账号不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _SOCIAL_ACCOUNT_LABEL_RE.search(chunk):
+        return False
+    remaining = _SOCIAL_ACCOUNT_LABEL_RE.sub("", chunk)
+    return _SOCIAL_ACCOUNT_REAL_ADDRESS_RE.search(remaining) is None
+
+
 def _extract_text_chunks(data: dict) -> list[str]:
     chunks: list[str] = []
 
@@ -173,7 +195,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_social_account_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
