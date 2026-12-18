@@ -146,6 +146,26 @@ def _extract_text_chunks(data: dict) -> list[str]:
     return ordered
 
 
+# 店铺账号不是街道。「淘宝号码」等含对应的「…号」。
+_SHOP_ACCOUNT_LABEL_RE = re.compile(
+    r"拼多多号|饿了么号|淘宝号|天猫号|京东号|闲鱼号|得物号|美团号|抖店号"
+)
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「淘宝号科技有限公司」「得物号大厦有限公司」仍应让出地址。
+_SHOP_REAL_ADDRESS_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_shop_account_label_line(chunk: str) -> bool:
+    """店铺账号不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _SHOP_ACCOUNT_LABEL_RE.search(chunk):
+        return False
+    remaining = _SHOP_ACCOUNT_LABEL_RE.sub("", chunk)
+    return _SHOP_REAL_ADDRESS_RE.search(remaining) is None
+
+
 def _map_business_card_fields(chunks: list[str]) -> dict:
     text = "\n".join(chunks)
 
@@ -173,7 +193,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_shop_account_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
