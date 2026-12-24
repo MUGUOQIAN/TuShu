@@ -146,6 +146,27 @@ def _extract_text_chunks(data: dict) -> list[str]:
     return ordered
 
 
+# 物流/生产账号不是街道。「提单号码」「流水号码」等含对应的「…号」。
+# 「提单」「流水」「批次」是常用词，只匹配完整标签「提单号」「流水号」「批次号」。
+# 「规格型号」含「型号」，匹配「型号」即可覆盖。
+# 「信箱号」是邮政信箱，不当成「箱号」。
+_ACCOUNT_LABEL_RE = re.compile(r"提单号|流水号|批次号|柜号|(?<!信)箱号|型号")
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「提单号科技有限公司」「型号大厦有限公司」仍应让出地址。
+_ACCOUNT_REAL_ADDRESS_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_account_label_line(chunk: str) -> bool:
+    """账号行不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _ACCOUNT_LABEL_RE.search(chunk):
+        return False
+    remaining = _ACCOUNT_LABEL_RE.sub("", chunk)
+    return _ACCOUNT_REAL_ADDRESS_RE.search(remaining) is None
+
+
 def _map_business_card_fields(chunks: list[str]) -> dict:
     text = "\n".join(chunks)
 
@@ -173,7 +194,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_account_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
