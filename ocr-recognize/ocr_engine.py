@@ -173,7 +173,11 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
             company = chunk
         if not title and any(k in chunk for k in title_keywords):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_account_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
@@ -192,6 +196,33 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
 def _first_match(pattern: str, text: str) -> str:
     m = re.search(pattern, text)
     return m.group(1) if m and m.lastindex else (m.group(0) if m else "")
+
+
+# 物流/仓储/财务单据号不是街道。「物流单号码」「结算单号码」等含对应的「…号」。
+# 「物流」「货运」「服务」「任务」「生产」「制造」是常用词，只匹配完整标签。
+# 「货运单号」「空运单号」「海运单号」「托运单号」含「运单号」，但 main 尚未跳过「运单号」。
+# 「服务单号」不含连续子串「服务号」。「物流单号」不含「物流号」或「运单号」。
+# 「信箱号」不含这些标签，仍可写入地址。
+_ACCOUNT_LABEL_RE = re.compile(
+    r"物流单号|货运单号|空运单号|海运单号|委托单号|托运单号|"
+    r"送货单号|发货单号|收货单号|装货单号|拣货单号|盘点单号|调拨单号|"
+    r"退货单号|维修单号|服务单号|任务单号|派工单号|结算单号|对账单号|"
+    r"付款单号|收款单号|报销单号|借款单号|生产单号|制造单号"
+)
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「物流单号科技有限公司」「货运单号大厦有限公司」仍应让出地址。
+_ACCOUNT_REAL_ADDRESS_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_account_label_line(chunk: str) -> bool:
+    """账号行不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _ACCOUNT_LABEL_RE.search(chunk):
+        return False
+    remaining = _ACCOUNT_LABEL_RE.sub("", chunk)
+    return _ACCOUNT_REAL_ADDRESS_RE.search(remaining) is None
 
 
 def _extract_name(chunks: list[str]) -> str:
