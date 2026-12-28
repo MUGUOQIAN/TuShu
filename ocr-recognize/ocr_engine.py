@@ -171,9 +171,18 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
     for chunk in chunks:
         if not company and any(k in chunk for k in company_keywords):
             company = chunk
-        if not title and any(k in chunk for k in title_keywords):
+        # 「销售单号」含「销售」，单据行不能抢职位。
+        if (
+            not title
+            and any(k in chunk for k in title_keywords)
+            and not _is_account_label_line(chunk)
+        ):
             title = chunk
-        if not address and any(k in chunk for k in address_keywords):
+        if (
+            not address
+            and any(k in chunk for k in address_keywords)
+            and not _is_account_label_line(chunk)
+        ):
             address = chunk
 
     name = _extract_name(chunks)
@@ -192,6 +201,31 @@ def _map_business_card_fields(chunks: list[str]) -> dict:
 def _first_match(pattern: str, text: str) -> str:
     m = re.search(pattern, text)
     return m.group(1) if m and m.lastindex else (m.group(0) if m else "")
+
+
+# 销售/仓储/财务单据号不是街道。「销售单号码」「报价单号码」等含对应的「…号」。
+# 「销售」「出货」「报价」「验收」「检验」「质检」是常用词，只匹配完整标签。
+# 「销售单号」含「销售」，单据行也不能抢职位。
+# 「信箱号」不含这些标签，仍可写入地址。
+_ACCOUNT_LABEL_RE = re.compile(
+    r"销售单号|出货单号|入仓单号|报价单号|询价单号|请购单号|"
+    r"验收单号|检验单号|质检单号|领料单号|退料单号|"
+    r"缴款单号|汇款单号|转账单号"
+)
+# 去掉标签后若仍有街道、楼栋或门牌，说明同一行里还有真地址，必须保留。
+# 不把「省」「大厦」当信号：「销售单号科技有限公司」「报价单号大厦有限公司」仍应让出地址。
+_ACCOUNT_REAL_ADDRESS_RE = re.compile(
+    r"大道|街道|地址|路|街|巷|弄|楼|栋|座|幢|Address|\d+号",
+    re.IGNORECASE,
+)
+
+
+def _is_account_label_line(chunk: str) -> bool:
+    """账号行不是街道。同一行还有街道、楼栋或门牌时仍然保留。"""
+    if not _ACCOUNT_LABEL_RE.search(chunk):
+        return False
+    remaining = _ACCOUNT_LABEL_RE.sub("", chunk)
+    return _ACCOUNT_REAL_ADDRESS_RE.search(remaining) is None
 
 
 def _extract_name(chunks: list[str]) -> str:
